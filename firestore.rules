@@ -1,0 +1,24 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner() { return request.auth != null && request.auth.token.email == 'mn7504216@gmail.com'; }
+    function ok() { return owner() || (request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ok'); }
+    function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    match /users/{uid} {
+      allow read: if owner() || (request.auth != null && request.auth.uid == uid);
+      allow create: if request.auth != null && request.auth.uid == uid && request.resource.data.status == 'wait' && request.resource.data.email == request.auth.token.email;
+      allow update, delete: if owner();
+    }
+    match /stock/{id} {
+      allow read: if ok();
+      allow create, delete: if owner();
+      allow update: if owner() || (ok() && only(['q']));
+    }
+    match /costs/{id} { allow read, write: if owner(); }
+    match /ops/{id} {
+      allow read: if ok();
+      allow create: if ok() && request.resource.data.uid == request.auth.uid;
+      allow update: if ok() && only(['x']);
+    }
+  }
+}
