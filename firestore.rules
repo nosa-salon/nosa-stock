@@ -1,24 +1,29 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function owner() { return request.auth != null && request.auth.token.email == 'mn7504216@gmail.com'; }
-    function ok() { return owner() || (request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ok'); }
+    function main() { return request.auth != null && request.auth.token.email == 'mn7504216@gmail.com'; }
+    function role(r) { return request.auth != null && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == r; }
+    function owner() { return main() || role('admin'); }
+    function ok() { return owner() || role('ok'); }
     function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     match /users/{uid} {
       allow read: if owner() || (request.auth != null && request.auth.uid == uid);
       allow create: if request.auth != null && request.auth.uid == uid && request.resource.data.status == 'wait' && request.resource.data.email == request.auth.token.email;
-      allow update, delete: if owner();
+      allow update: if main() || (owner() && resource.data.status != 'admin' && request.resource.data.status != 'admin');
+      allow delete: if main();
     }
     match /stock/{id} {
       allow read: if ok();
       allow create, delete: if owner();
-      allow update: if owner() || (ok() && only(['q']));
+      allow update: if owner() || (ok() && only(['q']) && request.resource.data.q[0] == resource.data.q[0]);
     }
     match /costs/{id} { allow read, write: if owner(); }
     match /ops/{id} {
       allow read: if ok();
-      allow create: if ok() && request.resource.data.uid == request.auth.uid;
-      allow update: if ok() && only(['x']);
+      allow create: if owner() || (ok() && request.resource.data.uid == request.auth.uid
+        && (!(request.resource.data.k in ['back','bad']) || request.resource.data.s == 'wait'));
+      allow update: if owner() || (ok() && only(['x']) && resource.data.k == 'sale');
     }
   }
 }
