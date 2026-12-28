@@ -63,6 +63,7 @@ form{display:grid;gap:8px}
 <div id="nav" class="grid" style="margin-top:12px" hidden></div>
 <div id="reqs" hidden><h2>طلبات الانضمام</h2><div id="rl"></div></div><div id="prices" hidden><h2>الأسعار وهامش الربح</h2><p id="total" class="card"></p><div id="money"></div></div>
 <div id="dash" hidden></div>
+<div id="lock" hidden></div>
 <div id="stock">
 <p></p>
 <div class="grid" id="tiles"></div>
@@ -132,25 +133,28 @@ function draw(){
     if(sel<0){const g=el('div','places');
       places.forEach((pl,i)=>{const d=el('div',t.q[i]?'':'zero',pl[1]);d.append(el('b','',t.q[i]));g.append(d)});
       c.append(g)}
-    else{if(!$('nav').hidden){const s=el('div','row step');s.style.justifyContent='flex-end';
+    else{if(sel===0&&!$('nav').hidden){const s=el('div','row step');s.style.justifyContent='flex-end';
       [['−',-1],['+',1]].forEach(([x,d])=>{const b=el('button','',x);b.setAttribute('aria-label',(d>0?'زوّد ':'نقّص ')+t.n);
         b.onclick=()=>{const q=[...t.q];q[sel]=Math.max(0,q[sel]+d);db.doc('stock/'+t.id).update({q}).catch(fail)};s.append(b)});
       c.append(s)}
-      if(sel>0)branch(c,t)}
+      if(sel>0||(sel===0&&!$('nav').hidden))branch(c,t)}
     return c}));
   if(!found.length)$('list').append(el('p','','مفيش صنف بالاسم ده.'));
 }
 $('q').oninput=draw;
-const KIND={sale:'بيع',back:'مرتجع للمخزن',bad:'تالف',swap:'استبدال',undo:'إلغاء بيع'};
+const KIND={move:'تحويل',sale:'بيع',back:'مرتجع للمخزن',bad:'تالف',swap:'استبدال',undo:'إلغاء بيع'};
 function branch(c,t){
   const body=el('div','body'),acts=el('div','acts');body.append(...c.childNodes);c.classList.add('branch');c.append(body,acts);
-  Object.entries(KIND).forEach(([k,n])=>{const b=el('button','',n);b.onclick=()=>{act=act&&act.id===t.id&&act.k===k?null:{id:t.id,k,at:sel};draw()};acts.append(b)});
+  Object.entries(KIND).filter(([k])=>k==='move'?!$('nav').hidden:sel>0).forEach(([k,n])=>{const b=el('button','',n);b.onclick=()=>{act=act&&act.id===t.id&&act.k===k?null:{id:t.id,k,at:sel};draw()};acts.append(b)});
+  const w=pending().filter(o=>o.item===t.id&&o.at===sel);
+  if(w.length)body.append(el('div','zero','مستني موافقة المدير: '+w.map(o=>KIND[o.k]+' '+o.q).join('، ')));
   if(!act||act.id!==t.id||act.at!==sel)return;
   const k=act.k,p=el('div','panel'),err=el('div','zero'),ok=el('button','','تأكيد '+KIND[k]);
   const field=(label,val,node)=>{const l=el('label','',label),i=node||el('input');if(!node){i.type='number';i.value=val}l.append(i);p.append(l);return i};
-  let price,qty,other,last;
+  let price,qty,other,last,dest;
+  if(k==='move'){dest=el('select');places.forEach((pl,i)=>{if(i!==sel){const x=el('option','',pl[1]);x.value=i;dest.append(x)}});field('حوّل إلى',0,dest)}
   if(k==='sale')price=field('بعت القطعة بكام؟','');
-  if(k==='sale'||k==='back'||k==='bad')qty=field('العدد',1);
+  if(k==='sale'||k==='back'||k==='bad'||k==='move')qty=field('العدد',1);
   if(k==='swap'){other=el('select');items.forEach(o=>{if(o!==t&&o.q[sel]>0){const x=el('option','',o.n);x.value=o.id;other.append(x)}});
     field('العميل رجّع قطعة من المنتج ده وهياخد',0,other);price=field('فرق السعر اللي دفعه (بالسالب لو رجعتله فلوس)',0)}
   if(k==='undo'){last=ops.filter(o=>o.k==='sale'&&!o.x&&o.item===t.id&&o.at===sel).pop();
@@ -164,8 +168,11 @@ function branch(c,t){
     db.runTransaction(async tx=>{
       const ref=db.doc('stock/'+t.id),q=(await tx.get(ref)).data().q;
       const op={k,at,item:t.id,n:t.n,q:n,price:v,x:false,t:Date.now(),d:new Date().toLocaleDateString('ar-EG'),uid:auth.currentUser.uid};
+      const ask=(k==='back'||k==='bad')&&auth.currentUser.email!==OWNER;if(ask)op.s='wait';
       if(qty&&n>q[at])throw Error('العدد أكبر من رصيد الفرع ('+q[at]+').');
+      if(ask){tx.set(db.collection('ops').doc(),op);return}
       if(k==='sale'||k==='bad')q[at]-=n;
+      if(k==='move'){const to=+dest.value;q[at]-=n;q[to]+=n;op.to='إلى '+places[to][1]}
       if(k==='back'){q[at]-=n;q[0]+=n}
       if(k==='swap'){const r2=db.doc('stock/'+other.value),d=(await tx.get(r2)).data();
         if(d.q[at]<1)throw Error('المنتج البديل خلص.');d.q[at]--;q[at]++;op.to=d.n;op.toId=other.value;tx.update(r2,{q:d.q})}
@@ -176,15 +183,17 @@ function branch(c,t){
   p.append(err,ok);c.append(p);
 }
 function salesBlocks(block){
-  const live=ops.filter(o=>!o.x),sold=live.filter(o=>o.k==='sale'),sw=live.filter(o=>o.k==='swap'),bad=live.filter(o=>o.k==='bad');
+  const live=ops.filter(o=>!o.x&&o.s!=='wait'&&o.s!=='no'),sold=live.filter(o=>o.k==='sale'),sw=live.filter(o=>o.k==='swap'),bad=live.filter(o=>o.k==='bad');
   const money=sum(sold.map(o=>o.price*o.q))+sum(sw.map(o=>o.price));
   const gain=sum(sold.filter(o=>o.c>0).map(o=>(o.price-o.c)*o.q))+sum(sw.filter(o=>o.c!==null).map(o=>o.price-o.c));
   return [block('المبيعات',[['القطع المباعة',sum(sold.map(o=>o.q))],['إجمالي الفلوس',money+' ج'],['الربح (للي له سعر شراء)',gain+' ج'],['قطع تالفة',sum(bad.map(o=>o.q))],['تكلفة التالف',sum(bad.map(o=>o.c*o.q))+' ج']]),
-    block('آخر العمليات',ops.slice(-10).reverse().map(o=>[KIND[o.k]+': '+o.n+(o.to?' ← '+o.to:'')+' ('+places[o.at][1]+')'+(o.x?' - اتلغى':''),o.k==='sale'||o.k==='undo'?o.q+' × '+o.price+' ج':o.k==='swap'?o.price+' ج':o.q]))];
+    block('آخر العمليات',ops.slice(-10).reverse().map(o=>[KIND[o.k]+': '+o.n+(o.to?' ← '+o.to:'')+' ('+places[o.at][1]+')'+(o.x?' - اتلغى':o.s==='wait'?' - مستني':o.s==='no'?' - مرفوض':''),o.k==='sale'||o.k==='undo'?o.q+' × '+o.price+' ج':o.k==='swap'?o.price+' ج':o.q]))];
 }
 function show(v){view=v;
-  [['stock'],['prices'],['dash'],['reqs']].forEach(([k])=>$(k).hidden=k!==v);
-  $('nav').replaceChildren(...[['stock','📦','المخزون'],['prices','🏷️','الأسعار'],['dash','📊','لوحة المؤشرات'],['reqs','👥','طلبات الانضمام']].map(([k,i,n])=>{const b=el('button','tile'+(k===v?' on':''));b.append(el('i','',i),el('span','',n));b.onclick=()=>show(k);return b}));
+  const locked=v!=='stock'&&!unlocked;['stock','prices','dash','reqs','lock'].forEach(k=>$(k).hidden=k!==(locked?'lock':v));
+  $('nav').replaceChildren(...[['stock','📦','المخزون'],['prices','🏷️','الأسعار'],['dash','📊','لوحة المؤشرات'],['reqs','👥','الموافقات'+(pending().length?' ('+pending().length+')':'')]].map(([k,i,n])=>{const b=el('button','tile'+(k===v?' on':''));b.append(el('i','',i),el('span','',n));b.onclick=()=>show(k);return b}));
+  if(v==='stock'){unlocked=false;$('lock').replaceChildren()}
+  if(locked)return lockForm();
   if(v==='prices')money();else if(v==='dash')dash();else if(v==='reqs')requests();else draw();
 }
 function dash(){
@@ -210,14 +219,19 @@ function refresh(force){
   items.forEach(t=>t.b=costs[t.id]||0);
   ops.forEach(o=>o.c=o.k==='swap'?(costs[o.item]&&costs[o.toId]?costs[o.toId]-costs[o.item]:null):costs[o.item]||0);
   const f=document.activeElement;
-  if(!force&&f&&/INPUT|SELECT/.test(f.tagName)&&f.closest('.panel,#money'))return;
+  if(!force&&f&&/INPUT|SELECT/.test(f.tagName)&&f.closest('.panel,#money,#lock'))return;
   show(view);
 }
 function requests(){
   const wait=users.filter(u=>u.status==='wait');
+  $('reqs').querySelector('h2').textContent='طلبات الانضمام';
   $('rl').replaceChildren(...wait.map(u=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',u.email),r);
     [['اقبل','ok'],['ارفض','no']].forEach(([x,v])=>{const b=el('button','',x);b.onclick=()=>db.doc('users/'+u.id).update({status:v}).catch(fail);r.append(b)});return c}));
   if(!wait.length)$('rl').append(el('p','','مفيش طلبات جديدة.'));
+  $('rl').append(el('h2','','مرتجع وتالف مستني موافقتك'));
+  pending().forEach(o=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',KIND[o.k]+': '+o.n),el('div','',o.q+' قطعة من '+places[o.at][1]+' ('+o.d+')'),r);
+    [['وافق',true],['ارفض',false]].forEach(([x,y])=>{const b=el('button','',x);b.onclick=()=>decide(o,y);r.append(b)});$('rl').append(c)});
+  if(!pending().length)$('rl').append(el('p','','مفيش حاجة مستنية.'));
   users.filter(u=>u.status==='ok').forEach(u=>{const r=el('div','row card item'),b=el('button','','وقّف');b.onclick=()=>db.doc('users/'+u.id).update({status:'no'}).catch(fail);r.append(el('span','',u.email),b);$('rl').append(r)});
 }
 const watch=(ref,f)=>stop.push(ref.onSnapshot(f,e=>say(e.message)));
@@ -231,7 +245,22 @@ function enter(owner){
     watch(db.collection('users'),r=>{users=list(r);refresh()})}
   show('stock');
 }
-function leave(){stop.forEach(f=>f());stop=[];inside=false;items=[];costs={};ops=[];users=[];act=null;
+let unlocked=false;
+const pending=()=>ops.filter(o=>o.s==='wait');
+function lockForm(){
+  if($('lock').firstChild)return;
+  const c=el('div','card'),i=el('input'),b=el('button','','افتح'),m=el('p','zero');i.type='password';i.setAttribute('aria-label','باسورد المدير');
+  const go=()=>{const u=auth.currentUser;u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,i.value))
+    .then(()=>{unlocked=true;$('lock').replaceChildren();show(view)}).catch(()=>m.textContent='الباسورد غلط أو النت فاصل.')};
+  b.onclick=go;i.onkeydown=e=>{if(e.key==='Enter')go()};c.append(el('b','','اكتب باسورد المدير'),i,m,b);$('lock').append(c);
+}
+function decide(o,yes){
+  db.runTransaction(async tx=>{const r=db.doc('ops/'+o.id);if((await tx.get(r)).data().s!=='wait')return;
+    if(yes){const sr=db.doc('stock/'+o.item),q=(await tx.get(sr)).data().q;if(o.q>q[o.at])throw Error('رصيد الفرع مش كفاية.');
+      q[o.at]-=o.q;if(o.k==='back')q[0]+=o.q;tx.update(sr,{q})}
+    tx.update(r,{s:yes?'ok':'no'})}).catch(fail);
+}
+function leave(){unlocked=false;$('lock').replaceChildren();stop.forEach(f=>f());stop=[];inside=false;items=[];costs={};ops=[];users=[];act=null;
   ['money','dash','rl','list'].forEach(i=>$(i).replaceChildren());document.querySelector('main').hidden=true;$('gate').hidden=false}
 let me=null;
 auth.onAuthStateChanged(u=>{
