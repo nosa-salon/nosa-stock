@@ -56,6 +56,16 @@ form{display:grid;gap:8px}
 <button type="button" id="go">دخول</button>
 <button type="button" class="alt" id="join">أدمن جديد؟ طلب انضمام</button>
 </form>
+<form id="jf" hidden>
+<h2>طلب انضمام</h2>
+<label for="jn">اسمك</label><input id="jn" required>
+<label for="jp">رقم تليفونك</label><input id="jp" type="tel" inputmode="tel" required>
+<label for="je">الإيميل</label><input id="je" type="email" required>
+<label for="jw">اختار باسورد (8 على الأقل)</label><input id="jw" type="password" minlength="8" required>
+<p id="jm" role="status"></p>
+<button type="button" id="send">إرسال الطلب</button>
+<button type="button" class="alt" id="back">رجوع</button>
+</form>
 </div></section>
 <main hidden>
 <h1>مخزون فروع نوسا</h1>
@@ -210,7 +220,7 @@ function dash(){
 const OWNER='mn7504216@gmail.com';
 firebase.initializeApp(firebaseConfig);
 const auth=firebase.auth(),db=firebase.firestore();
-const say=t=>$('msg').textContent=t,mail=()=>$('em').value.trim().toLowerCase();
+const say=t=>$('msg').textContent=$('jm').textContent=t,mail=()=>$('em').value.trim().toLowerCase();
 const fail=e=>alert('العملية ماتمتش: '+e.message);
 const list=r=>r.docs.map(d=>({id:d.id,...d.data()}));
 let users=[],view='stock',inside=false;
@@ -225,14 +235,14 @@ function refresh(force){
 function requests(){
   const wait=users.filter(u=>u.status==='wait');
   $('reqs').querySelector('h2').textContent='طلبات الانضمام';
-  $('rl').replaceChildren(...wait.map(u=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',u.email),r);
+  $('rl').replaceChildren(...wait.map(u=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',u.name||u.email),el('div','',u.phone||''),el('div','',u.name?u.email:''),r);
     [['اقبل','ok'],['ارفض','no']].forEach(([x,v])=>{const b=el('button','',x);b.onclick=()=>db.doc('users/'+u.id).update({status:v}).catch(fail);r.append(b)});return c}));
   if(!wait.length)$('rl').append(el('p','','مفيش طلبات جديدة.'));
   $('rl').append(el('h2','','مرتجع وتالف مستني موافقتك'));
   pending().forEach(o=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',KIND[o.k]+': '+o.n),el('div','',o.q+' قطعة من '+places[o.at][1]+' ('+o.d+')'),r);
     [['وافق',true],['ارفض',false]].forEach(([x,y])=>{const b=el('button','',x);b.onclick=()=>decide(o,y);r.append(b)});$('rl').append(c)});
   if(!pending().length)$('rl').append(el('p','','مفيش حاجة مستنية.'));
-  users.filter(u=>u.status==='ok').forEach(u=>{const r=el('div','row card item'),b=el('button','','وقّف');b.onclick=()=>db.doc('users/'+u.id).update({status:'no'}).catch(fail);r.append(el('span','',u.email),b);$('rl').append(r)});
+  users.filter(u=>u.status==='ok').forEach(u=>{const r=el('div','row card item'),b=el('button','','وقّف');b.onclick=()=>db.doc('users/'+u.id).update({status:'no'}).catch(fail);r.append(el('span','',u.name?u.name+' - '+u.phone:u.email),b);$('rl').append(r)});
 }
 const watch=(ref,f)=>stop.push(ref.onSnapshot(f,e=>say(e.message)));
 function enter(owner){
@@ -268,14 +278,22 @@ auth.onAuthStateChanged(u=>{
   if(u.email===OWNER)return enter(true);
   const ref=db.doc('users/'+u.uid);
   me=ref.onSnapshot(d=>{
-    if(!d.exists){if(!d.metadata.fromCache)ref.set({email:u.email,status:'wait'}).catch(e=>say(e.message));return}
+    if(!d.exists){if(!d.metadata.fromCache)ref.set({email:u.email,status:'wait',...info}).then(()=>{$('jf').reset();page(false);say('طلبك اتبعت، استنى موافقة المدير.')}).catch(e=>say(e.message));return}
     const st=d.data().status;
     if(st==='ok')enter(false);else{leave();say(st==='no'?'طلبك اترفض، كلّم المدير.':'طلبك اتبعت، استنى موافقة المدير.')}
   },e=>say(e.message));
 });
 const form=f=>{if(!$('login').reportValidity())return;say('لحظة...');f().catch(e=>say(e.code==='auth/email-already-in-use'?'الإيميل متسجل، دوس دخول.':e.code==='auth/weak-password'?'الباسورد 6 حروف على الأقل.':'راجع الإيميل والباسورد والنت.'))};
 $('go').onclick=()=>form(()=>auth.signInWithEmailAndPassword(mail(),$('pw').value));
-$('join').onclick=()=>form(()=>auth.createUserWithEmailAndPassword(mail(),$('pw').value));
+let info={};
+const page=j=>{$('login').hidden=j;$('jf').hidden=!j;say('')};
+$('join').onclick=()=>page(true);
+$('back').onclick=()=>page(false);
+$('send').onclick=()=>{if(!$('jf').reportValidity())return;
+  info={name:$('jn').value.trim(),phone:$('jp').value.trim()};say('لحظة...');
+  auth.createUserWithEmailAndPassword($('je').value.trim().toLowerCase(),$('jw').value)
+    .catch(e=>say(e.code==='auth/email-already-in-use'?'الإيميل متسجل قبل كده، ارجع ودوس دخول.':e.code==='auth/weak-password'?'الباسورد ضعيف، طوّله.':'راجع البيانات والنت.'))};
+$('jf').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('send').click()}};
 $('login').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('go').click()}};
 $('out').onclick=()=>{auth.signOut();say('خرجت من التطبيق.')};
 let prompt_=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e});
