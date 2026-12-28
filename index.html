@@ -73,7 +73,6 @@ form{display:grid;gap:8px}
 <div id="nav" class="grid" style="margin-top:12px" hidden></div>
 <div id="reqs" hidden><h2>طلبات الانضمام</h2><div id="rl"></div></div><div id="prices" hidden><h2>الأسعار وهامش الربح</h2><p id="total" class="card"></p><div id="money"></div></div>
 <div id="dash" hidden></div>
-<div id="lock" hidden></div>
 <div id="stock">
 <p></p>
 <div class="grid" id="tiles"></div>
@@ -129,6 +128,7 @@ function money(){
     show();c.open=true;c.append(el('summary','',t.n),g,out);return c}));
 }
 function draw(){
+  $('add').hidden=$('add').previousElementSibling.hidden=$('nav').hidden||sel>0;
   $('tiles').replaceChildren(...[['📦','كل الأماكن'],...places].map((pl,k)=>{
     const i=k-1,b=el('button','tile'+(i===sel?' on':''));
     b.append(el('i','',pl[0]),el('span','',pl[1]),el('b','',sum(items.map(t=>i<0?sum(t.q):t.q[i]))+' قطعة'));
@@ -178,7 +178,7 @@ function branch(c,t){
     db.runTransaction(async tx=>{
       const ref=db.doc('stock/'+t.id),q=(await tx.get(ref)).data().q;
       const op={k,at,item:t.id,n:t.n,q:n,price:v,x:false,t:Date.now(),d:new Date().toLocaleDateString('ar-EG'),uid:auth.currentUser.uid};
-      const ask=(k==='back'||k==='bad')&&auth.currentUser.email!==OWNER;if(ask)op.s='wait';
+      const ask=(k==='back'||k==='bad')&&!boss;if(ask)op.s='wait';
       if(qty&&n>q[at])throw Error('العدد أكبر من رصيد الفرع ('+q[at]+').');
       if(ask){tx.set(db.collection('ops').doc(),op);return}
       if(k==='sale'||k==='bad')q[at]-=n;
@@ -200,10 +200,8 @@ function salesBlocks(block){
     block('آخر العمليات',ops.slice(-10).reverse().map(o=>[KIND[o.k]+': '+o.n+(o.to?' ← '+o.to:'')+' ('+places[o.at][1]+')'+(o.x?' - اتلغى':o.s==='wait'?' - مستني':o.s==='no'?' - مرفوض':''),o.k==='sale'||o.k==='undo'?o.q+' × '+o.price+' ج':o.k==='swap'?o.price+' ج':o.q]))];
 }
 function show(v){view=v;
-  const locked=v!=='stock'&&!unlocked;['stock','prices','dash','reqs','lock'].forEach(k=>$(k).hidden=k!==(locked?'lock':v));
+  ['stock','prices','dash','reqs'].forEach(k=>$(k).hidden=k!==v);
   $('nav').replaceChildren(...[['stock','📦','المخزون'],['prices','🏷️','الأسعار'],['dash','📊','لوحة المؤشرات'],['reqs','👥','الموافقات'+(pending().length?' ('+pending().length+')':'')]].map(([k,i,n])=>{const b=el('button','tile'+(k===v?' on':''));b.append(el('i','',i),el('span','',n));b.onclick=()=>show(k);return b}));
-  if(v==='stock'){unlocked=false;$('lock').replaceChildren()}
-  if(locked)return lockForm();
   if(v==='prices')money();else if(v==='dash')dash();else if(v==='reqs')requests();else draw();
 }
 function dash(){
@@ -229,7 +227,7 @@ function refresh(force){
   items.forEach(t=>t.b=costs[t.id]||0);
   ops.forEach(o=>o.c=o.k==='swap'?(costs[o.item]&&costs[o.toId]?costs[o.toId]-costs[o.item]:null):costs[o.item]||0);
   const f=document.activeElement;
-  if(!force&&f&&/INPUT|SELECT/.test(f.tagName)&&f.closest('.panel,#money,#lock'))return;
+  if(!force&&f&&/INPUT|SELECT/.test(f.tagName)&&f.closest('.panel,#money'))return;
   show(view);
 }
 function requests(){
@@ -242,11 +240,18 @@ function requests(){
   pending().forEach(o=>{const c=el('div','card item'),r=el('div','row');c.append(el('b','',KIND[o.k]+': '+o.n),el('div','',o.q+' قطعة من '+places[o.at][1]+' ('+o.d+')'),r);
     [['وافق',true],['ارفض',false]].forEach(([x,y])=>{const b=el('button','',x);b.onclick=()=>decide(o,y);r.append(b)});$('rl').append(c)});
   if(!pending().length)$('rl').append(el('p','','مفيش حاجة مستنية.'));
-  users.filter(u=>u.status==='ok').forEach(u=>{const r=el('div','row card item'),b=el('button','','وقّف');b.onclick=()=>db.doc('users/'+u.id).update({status:'no'}).catch(fail);r.append(el('span','',u.name?u.name+' - '+u.phone:u.email),b);$('rl').append(r)});
+  const main=auth.currentUser.email===OWNER;
+  $('rl').append(el('h2','','الأعضاء'));
+  users.filter(u=>u.status==='ok'||u.status==='admin').forEach(u=>{const adm=u.status==='admin',c=el('div','card item'),r=el('div','row');
+    c.append(el('b','',(u.name||u.email)+(adm?' (مدير)':' (موظف)')),el('div','',u.name?u.phone+' - '+u.email:''),r);
+    const btn=(x,v)=>{const b=el('button','',x);b.onclick=()=>db.doc('users/'+u.id).update({status:v}).catch(fail);r.append(b)};
+    if(main)btn(adm?'رجّعه موظف':'خليه مدير',adm?'ok':'admin');
+    if(main||!adm)btn('وقّف','no');
+    $('rl').append(c)});
 }
 const watch=(ref,f)=>stop.push(ref.onSnapshot(f,e=>say(e.message)));
 function enter(owner){
-  if(inside)return;inside=true;view='stock';
+  if(inside)return;inside=true;boss=owner;view='stock';say('');
   $('gate').hidden=true;document.querySelector('main').hidden=false;$('nav').hidden=!owner;
   $('add').hidden=$('add').previousElementSibling.hidden=!owner;
   watch(db.collection('stock'),r=>{items=list(r);$('seed').hidden=!owner||items.length>0;refresh()});
@@ -255,22 +260,15 @@ function enter(owner){
     watch(db.collection('users'),r=>{users=list(r);refresh()})}
   show('stock');
 }
-let unlocked=false;
+let boss=false;
 const pending=()=>ops.filter(o=>o.s==='wait');
-function lockForm(){
-  if($('lock').firstChild)return;
-  const c=el('div','card'),i=el('input'),b=el('button','','افتح'),m=el('p','zero');i.type='password';i.setAttribute('aria-label','باسورد المدير');
-  const go=()=>{const u=auth.currentUser;u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,i.value))
-    .then(()=>{unlocked=true;$('lock').replaceChildren();show(view)}).catch(()=>m.textContent='الباسورد غلط أو النت فاصل.')};
-  b.onclick=go;i.onkeydown=e=>{if(e.key==='Enter')go()};c.append(el('b','','اكتب باسورد المدير'),i,m,b);$('lock').append(c);
-}
 function decide(o,yes){
   db.runTransaction(async tx=>{const r=db.doc('ops/'+o.id);if((await tx.get(r)).data().s!=='wait')return;
     if(yes){const sr=db.doc('stock/'+o.item),q=(await tx.get(sr)).data().q;if(o.q>q[o.at])throw Error('رصيد الفرع مش كفاية.');
       q[o.at]-=o.q;if(o.k==='back')q[0]+=o.q;tx.update(sr,{q})}
     tx.update(r,{s:yes?'ok':'no'})}).catch(fail);
 }
-function leave(){unlocked=false;$('lock').replaceChildren();stop.forEach(f=>f());stop=[];inside=false;items=[];costs={};ops=[];users=[];act=null;
+function leave(){boss=false;stop.forEach(f=>f());stop=[];inside=false;items=[];costs={};ops=[];users=[];act=null;
   ['money','dash','rl','list'].forEach(i=>$(i).replaceChildren());document.querySelector('main').hidden=true;$('gate').hidden=false}
 let me=null;
 auth.onAuthStateChanged(u=>{
@@ -280,11 +278,11 @@ auth.onAuthStateChanged(u=>{
   me=ref.onSnapshot(d=>{
     if(!d.exists){if(!d.metadata.fromCache)ref.set({email:u.email,status:'wait',...info}).then(()=>{$('jf').reset();page(false);say('طلبك اتبعت، استنى موافقة المدير.')}).catch(e=>say(e.message));return}
     const st=d.data().status;
-    if(st==='ok')enter(false);else{leave();say(st==='no'?'طلبك اترفض، كلّم المدير.':'طلبك اتبعت، استنى موافقة المدير.')}
+    if(st==='ok'||st==='admin'){if(inside&&boss!==(st==='admin'))leave();enter(st==='admin')}else{leave();say(st==='no'?'طلبك اترفض، كلّم المدير.':'طلبك اتبعت، استنى موافقة المدير.')}
   },e=>say(e.message));
 });
 const form=f=>{if(!$('login').reportValidity())return;say('لحظة...');f().catch(e=>say(e.code==='auth/email-already-in-use'?'الإيميل متسجل، دوس دخول.':e.code==='auth/weak-password'?'الباسورد 6 حروف على الأقل.':'راجع الإيميل والباسورد والنت.'))};
-$('go').onclick=()=>form(()=>auth.signInWithEmailAndPassword(mail(),$('pw').value));
+$('go').onclick=()=>form(async()=>{if(auth.currentUser)await auth.signOut();await auth.signInWithEmailAndPassword(mail(),$('pw').value);setTimeout(()=>{if(!inside&&$('msg').textContent==='لحظة...')say('الاتصال بطيء أو فاصل، حدّث الصفحة وجرب تاني.')},15000)});
 let info={};
 const page=j=>{$('login').hidden=j;$('jf').hidden=!j;say('')};
 $('join').onclick=()=>page(true);
