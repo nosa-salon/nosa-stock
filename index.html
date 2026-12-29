@@ -200,7 +200,22 @@ function salesBlocks(block){
   const live=ops.filter(o=>!o.x&&o.s!=='wait'&&o.s!=='no'),sold=live.filter(o=>o.k==='sale'),sw=live.filter(o=>o.k==='swap'),bad=live.filter(o=>o.k==='bad');
   const money=sum(sold.map(o=>o.price*o.q))+sum(sw.map(o=>o.price));
   const gain=sum(sold.filter(o=>o.c>0).map(o=>(o.price-o.c)*o.q))+sum(sw.filter(o=>o.c!==null).map(o=>o.price-o.c));
-  return [block('المبيعات',[['القطع المباعة',sum(sold.map(o=>o.q))],['إجمالي الفلوس',money+' ج'],['الربح (للي له سعر شراء)',gain+' ج'],['قطع تالفة',sum(bad.map(o=>o.q))],['تكلفة التالف',sum(bad.map(o=>o.c*o.q))+' ج']])];
+  return [block('المبيعات',[['القطع المباعة',sum(sold.map(o=>o.q))],['إجمالي الفلوس',money+' ج'],['الربح (للي له سعر شراء)',gain+' ج'],['قطع تالفة',sum(bad.map(o=>o.q))],['تكلفة التالف',sum(bad.map(o=>o.c*o.q))+' ج']]),branchSales(sold,sw)];
+}
+function branchSales(sold,sw){
+  const c=card('مبيعات كل فرع');
+  places.forEach((p,i)=>{
+    const s=sold.filter(o=>o.at===i),w=sw.filter(o=>o.at===i);
+    if(!i&&!s.length&&!w.length)return;
+    const d=el('details'),per={};
+    d.append(el('summary','',p[1]+': '+sum(s.map(o=>o.q))+' قطعة - '+(sum(s.map(o=>o.q*o.price))+sum(w.map(o=>o.price)))+' ج'));
+    s.forEach(o=>{const r=per[o.item]||(per[o.item]={n:o.n,q:0,m:0});r.q+=o.q;r.m+=o.q*o.price});
+    Object.values(per).forEach(r=>line(d,r.n,r.q+' قطعة - '+r.m+' ج'));
+    if(w.length)line(d,'فلوس فرق الاستبدال',sum(w.map(o=>o.price))+' ج');
+    if(!s.length&&!w.length)d.append(el('p','','مفيش مبيعات.'));
+    c.append(d);
+  });
+  return c;
 }
 let allOps=false,badOnly=false,inv=0;
 const applied=o=>o.s!=='wait'&&o.s!=='no';
