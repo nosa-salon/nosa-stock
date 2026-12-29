@@ -94,6 +94,7 @@ form{display:grid;gap:8px}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="invoice.js"></script>
 <script src="help.js"></script>
 <script src="firebase-config.js"></script>
 <script>
@@ -245,6 +246,7 @@ function invoice(){
   const c=card('فاتورة الفرع'),bar=el('div','acts');
   places.forEach((p,i)=>{if(i)bar.append(btn(p[1],()=>{inv=inv===i?0:i;dash()},inv===i))});c.append(bar);
   if(!inv)return c;
+  const two=el('div','acts');two.append(btn('فاتورة الشراء',()=>openInvoice(inv,true)),btn('فاتورة البيع',()=>openInvoice(inv,false)));c.append(two);
   const mine=ops.filter(o=>o.at===inv||(o.k==='move'&&dest(o)===inv));
   const tot={in:0,sold:0,cash:0,val:0,net:0,due:0};
   const head=el('div');c.append(head);
