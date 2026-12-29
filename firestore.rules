@@ -24,6 +24,7 @@ service cloud.firestore {
       allow create: if owner() || (ok() && request.resource.data.uid == request.auth.uid
         && (!(request.resource.data.k in ['back','bad']) || request.resource.data.s == 'wait'));
       allow update: if owner() || (ok() && only(['x']) && resource.data.k == 'sale');
+      allow delete: if owner();
     }
   }
 }

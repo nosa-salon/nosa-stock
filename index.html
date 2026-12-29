@@ -199,9 +199,81 @@ function salesBlocks(block){
   const live=ops.filter(o=>!o.x&&o.s!=='wait'&&o.s!=='no'),sold=live.filter(o=>o.k==='sale'),sw=live.filter(o=>o.k==='swap'),bad=live.filter(o=>o.k==='bad');
   const money=sum(sold.map(o=>o.price*o.q))+sum(sw.map(o=>o.price));
   const gain=sum(sold.filter(o=>o.c>0).map(o=>(o.price-o.c)*o.q))+sum(sw.filter(o=>o.c!==null).map(o=>o.price-o.c));
-  return [block('المبيعات',[['القطع المباعة',sum(sold.map(o=>o.q))],['إجمالي الفلوس',money+' ج'],['الربح (للي له سعر شراء)',gain+' ج'],['قطع تالفة',sum(bad.map(o=>o.q))],['تكلفة التالف',sum(bad.map(o=>o.c*o.q))+' ج']]),
-    block('آخر العمليات',ops.slice(-10).reverse().map(o=>[KIND[o.k]+': '+o.n+(o.to?' ← '+o.to:'')+' ('+places[o.at][1]+')'+(o.x?' - اتلغى':o.s==='wait'?' - مستني':o.s==='no'?' - مرفوض':''),o.k==='sale'||o.k==='undo'?o.q+' × '+o.price+' ج':o.k==='swap'?o.price+' ج':o.q]))];
+  return [block('المبيعات',[['القطع المباعة',sum(sold.map(o=>o.q))],['إجمالي الفلوس',money+' ج'],['الربح (للي له سعر شراء)',gain+' ج'],['قطع تالفة',sum(bad.map(o=>o.q))],['تكلفة التالف',sum(bad.map(o=>o.c*o.q))+' ج']])];
 }
+let allOps=false,badOnly=false,inv=0;
+const applied=o=>o.s!=='wait'&&o.s!=='no';
+const dest=o=>places.findIndex(p=>'إلى '+p[1]===o.to);
+const opText=o=>KIND[o.k]+': '+o.n+(o.to?' ← '+o.to:'')+' ('+places[o.at][1]+')'+(o.x?' - اتلغى':o.s==='wait'?' - مستني':o.s==='no'?' - مرفوض':'');
+const opVal=o=>o.k==='sale'||o.k==='undo'?o.q+' × '+o.price+' ج':o.k==='swap'?o.price+' ج':o.q;
+const btn=(x,f,on)=>{const b=el('button',on?'on':'',x);b.onclick=f;return b};
+function card(title){const c=el('div','card item');c.style.marginTop='12px';c.append(el('b','',title));return c}
+const line=(c,a,b)=>{const r=el('div','row');r.append(el('span','',a),el('b','',b));c.append(r);return r};
+function delOp(o){
+  if(!confirm('تحذف العملية دي؟\n'+opText(o)+' - '+opVal(o)+'\nالرصيد هيرجع زي ما كان قبلها.'))return;
+  const same=(x,k)=>x.k===k&&x.item===o.item&&x.at===o.at&&x.q===o.q&&x.price===o.price;
+  db.runTransaction(async tx=>{
+    const ref=db.collection('ops').doc(o.id),snap=await tx.get(ref);if(!snap.exists)return;
+    const cur=snap.data(),sr=db.doc('stock/'+o.item),st=await tx.get(sr),q=st.exists?[...st.data().q]:null;
+    let other=null,oq=null,pair=null;
+    if(cur.k==='swap'){other=db.doc('stock/'+o.toId);const d=await tx.get(other);if(d.exists)oq=[...d.data().q]}
+    if(cur.k==='sale'&&cur.x)pair=ops.find(x=>same(x,'undo')&&x.t>o.t);
+    if(cur.k==='undo')pair=ops.filter(x=>same(x,'sale')&&x.x&&x.t<o.t).pop();
+    if(q&&applied(cur)){const at=o.at,n=o.q;
+      if(cur.k==='bad'||(cur.k==='sale'&&!cur.x))q[at]+=n;
+      if(cur.k==='back'){q[at]+=n;q[0]-=n}
+      if(cur.k==='move'){const to=dest(cur);q[at]+=n;q[to]-=n}
+      if(cur.k==='undo')q[at]-=n;
+      if(cur.k==='swap'){q[at]--;if(oq){oq[at]++;tx.update(other,{q:oq})}}
+      if(q.some(v=>v<0))throw Error('مينفعش تتحذف، القطع دي اتصرفت بعدها. احذف العمليات الأحدث الأول.');
+      tx.update(sr,{q});
+    }
+    if(pair&&cur.k==='undo')tx.update(db.collection('ops').doc(pair.id),{x:false});
+    if(pair&&cur.k==='sale')tx.delete(db.collection('ops').doc(pair.id));
+    tx.delete(ref);
+  }).catch(fail);
+}
+function history(){
+  const c=card(badOnly?'التالف':'العمليات'),bar=el('div','acts');
+  bar.append(btn('التالف بس',()=>{badOnly=!badOnly;dash()},badOnly),btn(allOps?'آخر 10 بس':'عرض الكل',()=>{allOps=!allOps;dash()}));c.append(bar);
+  const l=ops.filter(o=>!badOnly||o.k==='bad').reverse();
+  (allOps?l:l.slice(0,10)).forEach(o=>line(c,opText(o),opVal(o)).append(btn('حذف',()=>delOp(o))));
+  if(!l.length)c.append(el('p','','مفيش.'));
+  return c;
+}
+function invoice(){
+  const c=card('فاتورة الفرع'),bar=el('div','acts');
+  places.forEach((p,i)=>{if(i)bar.append(btn(p[1],()=>{inv=inv===i?0:i;dash()},inv===i))});c.append(bar);
+  if(!inv)return c;
+  const mine=ops.filter(o=>o.at===inv||(o.k==='move'&&dest(o)===inv));
+  const tot={in:0,sold:0,cash:0,val:0,net:0,due:0};
+  const head=el('div');c.append(head);
+  items.forEach(t=>{
+    let came=0,out=0,sold=0,cash=0,back=0,bad=0,swap=0;
+    ops.filter(applied).forEach(o=>{
+      if(o.k==='swap'&&o.at===inv){if(o.item===t.id){swap++;cash+=o.price}if(o.toId===t.id)swap--}
+      if(o.k==='move'&&dest(o)===inv&&o.item===t.id)came+=o.q;
+      if(o.at!==inv||o.item!==t.id)return;
+      if(o.k==='move')out+=o.q;if(o.k==='back')back+=o.q;if(o.k==='bad')bad+=o.q;
+      if(o.k==='sale'&&!o.x){sold+=o.q;cash+=o.q*o.price}
+    });
+    const now=t.q[inv],start=now-(came+swap-out-sold-back-bad);
+    if(!(now||came||out||sold||back||bad||swap||cash))return;
+    const net=now+sold+bad;tot.net+=net;tot.due+=net*t.p;tot.in+=came;tot.sold+=sold;tot.cash+=cash;tot.val+=now*t.p;
+    const d=el('div');d.style.cssText='border-top:1px solid #c9a55c;margin-top:8px';d.append(el('b','',t.n));
+    line(d,'في فاتورة الفرع',net+' × '+t.p+' = '+net*t.p+' ج');
+    [['رصيد أول / تعديل من غير عملية',start],['اتضاف (تحويل للفرع)',came],['اتباع',sold],['فلوس البيع',cash+' ج'],['مرتجع للمخزن',back],['تالف',bad],['استبدال (صافي)',swap],['اتحول لمكان تاني',out]].forEach(([a,v])=>{if(parseInt(v))line(d,a,v)});
+    line(d,'الباقي دلوقتي',now);c.append(d);
+  });
+  line(head,'صافي فاتورة '+places[inv][1],tot.net+' قطعة');
+  line(head,'مبلغ الفاتورة',tot.due+' ج');
+  c.append(el('h2','','الإجمالي'));
+  [['اتضاف للفرع',tot.in+' قطعة'],['اتباع',tot.sold+' قطعة'],['فلوس البيع',tot.cash+' ج'],['قيمة الباقي (بأقل سعر بيع حالي)',tot.val+' ج']].forEach(([a,v])=>line(c,a,v));
+  c.append(el('h2','','حركة الفرع بالتاريخ'));
+  mine.slice().reverse().forEach(o=>line(c,o.d+' - '+opText(o),opVal(o)));
+  return c;
+}
+
 function show(v){view=v;
   ['stock','prices','dash','reqs'].forEach(k=>$(k).hidden=k!==v);
   $('nav').replaceChildren(...[['stock','📦','المخزون'],['prices','🏷️','الأسعار'],['dash','📊','لوحة المؤشرات'],['reqs','👥','الموافقات'+(pending().length?' ('+pending().length+')':'')]].map(([k,i,n])=>{const b=el('button','tile'+(k===v?' on':''));b.append(el('i','',i),el('span','',n));b.onclick=()=>show(k);return b}));
@@ -214,6 +286,7 @@ function dash(){
   const block=(title,rows)=>{const c=el('div','card item');c.style.marginTop='12px';c.append(el('b','',title));(rows.length?rows:[['مفيش','']]).forEach(([a,b])=>{const r=el('div','row');r.append(el('span','',a),el('b','',b));c.append(r)});return c};
   $('dash').replaceChildren(el('h2','','لوحة المؤشرات'),stats,
     ...salesBlocks(block),
+    invoice(),history(),
     block('الرصيد في كل مكان',places.map((p,i)=>[p[1],sum(items.map(t=>t.q[i]))+' قطعة'])),
     block('أصناف قربت تخلص (5 قطع أو أقل)',items.filter(t=>sum(t.q)<=5).map(t=>[t.n,sum(t.q)])),
     block('أعلى ربح للقطعة',k.slice().sort((a,b)=>(b.p-b.b)-(a.p-a.b)).slice(0,5).map(t=>[t.n,range(t.p-t.b,maxP(t)-t.b)+' ج'])));
